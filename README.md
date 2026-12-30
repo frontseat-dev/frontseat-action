@@ -65,7 +65,46 @@ action:
    workflow grants the token `packages: write` (the github plugin's
    `permissions`).
 
-## Inputs
+## Record a named workspace
+
+Enable `workspace: "true"` on a trusted runner that has already checked out
+the intended revisions and started a named workspace daemon. Install the
+matching Enterprise `frontseat` launcher on PATH and initialize an approved
+catalog on persistent storage. The runner owns the daemon and its token file.
+Keep these resources out of untrusted jobs.
+
+Pin the action to a revision containing workspace support. Replace
+`<commit>` below with that revision.
+
+```yaml
+- uses: frontseat-dev/frontseat-action@<commit>
+  id: recorded
+  with:
+    workspace: "true"
+    checkout-state: ${{ env.CHECKOUT_STATE }}
+    daemon-url: ${{ env.DAEMON_URL }}
+    token-file: ${{ env.DAEMON_TOKEN_FILE }}
+```
+
+This starts a full committed workspace build and records its graph on success.
+In this mode the action skips its usual repository checkout, setup, caches,
+verify, publish and daemon shutdown. Keep any separate test gates in the
+calling workflow. The daemon operates on its own workspace, so ensure it
+holds the intended job's source before calling the action.
+
+| Goal | Additional inputs | `steps.recorded.outputs.id` |
+|---|---|---|
+| Record a build | None | Build ID |
+| Start and record a release | `release: "true"` and `entity: gateway` | Release ID |
+| Import a successful release | `release-id: rel_123` | Release ID |
+
+Starting a release can push tags. Use it only in an authorized release job.
+Import reads the original release and its production build without starting
+another build or release. Import while the daemon still retains both.
+A developer with access to the recorded catalog can restore a version
+with `frontseat checkout gateway@1.4.0`.
+
+## Standard workflow inputs
 
 | name | default | |
 |---|---|---|

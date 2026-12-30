@@ -31,3 +31,34 @@ jobs:
       - uses: ./
         with:
           working-directory: test/workspace
+
+  workspace:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - name: Exercise build, release, import and refusal cases
+        run: bash test/record.sh
+      - name: Supply a runner CLI that only accepts a release import
+        run: |
+          mkdir "$RUNNER_TEMP/bin"
+          touch "$RUNNER_TEMP/token"
+          cat > "$RUNNER_TEMP/bin/frontseat" <<'CLI'
+          #!/bin/bash
+          set -eu
+          [[ "$*" == "checkout -state $RUNNER_TEMP/state -record http://localhost:1234 -token-file $RUNNER_TEMP/token -release-id rel_123" ]]
+          echo rel_123
+          CLI
+          chmod +x "$RUNNER_TEMP/bin/frontseat"
+          echo "$RUNNER_TEMP/bin" >> "$GITHUB_PATH"
+      - uses: ./
+        id: imported
+        with:
+          workspace: "true"
+          checkout-state: ${{ runner.temp }}/state
+          daemon-url: http://localhost:1234
+          token-file: ${{ runner.temp }}/token
+          release-id: rel_123
+      - name: Check the action output
+        env:
+          RECORDED: ${{ steps.imported.outputs.id }}
+        run: test "$RECORDED" = rel_123

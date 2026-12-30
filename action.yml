@@ -50,14 +50,55 @@ inputs:
       leaves them to it.
     required: false
     default: "true"
+  workspace:
+    description: Record a prepared named workspace using the Enterprise CLI on the runner.
+    default: "false"
+  checkout-state:
+    description: Persistent directory for the approved workspace catalog and history.
+    default: ""
+  daemon-url:
+    description: URL of the prepared workspace daemon.
+    default: ""
+  token-file:
+    description: Path to the runner's daemon token file.
+    default: ""
+  entity:
+    description: Entity to release in workspace mode with release enabled.
+    default: ""
+  release-id:
+    description: Import this successful release instead of starting a workspace build.
+    default: ""
+
+outputs:
+  id:
+    description: Recorded workspace build or release ID. Empty in the standard workflow.
+    value: ${{ steps.record.outputs.id }}
 
 runs:
   using: composite
   steps:
+    - name: Record the named workspace
+      id: record
+      if: >-
+        inputs.workspace != 'false' || inputs.checkout-state != '' ||
+        inputs.daemon-url != '' || inputs.token-file != '' ||
+        inputs.entity != '' || inputs.release-id != ''
+      shell: bash
+      env:
+        WORKSPACE: ${{ inputs.workspace }}
+        CATALOG: ${{ inputs.checkout-state }}
+        DAEMON: ${{ inputs.daemon-url }}
+        TOKEN_FILE: ${{ inputs.token-file }}
+        RELEASE: ${{ inputs.release }}
+        ENTITY: ${{ inputs.entity }}
+        RELEASE_ID: ${{ inputs.release-id }}
+      run: bash "$GITHUB_ACTION_PATH/record.sh"
+
     # A release reads the tags and history, which come with the checkout;
     # a verify reads neither, so it takes only the commit it verifies,
     # seconds less on every run.
     - name: Check out
+      if: inputs.workspace == 'false'
       uses: actions/checkout@v4
       with:
         fetch-depth: ${{ inputs.release == 'true' && '0' || '1' }}
@@ -70,6 +111,7 @@ runs:
     # skipped. The variable is the runner's, not the workflow's, so it is
     # read from the shell: the env context sees only what YAML set.
     - name: Read where the runner keeps state
+      if: inputs.workspace == 'false'
       id: runner
       shell: bash
       run: |
@@ -87,6 +129,7 @@ runs:
     # is handed a version, and mise is not on the runner yet to read the
     # config itself. Only the top level is read, up to the first table.
     - name: Read the mise version
+      if: inputs.workspace == 'false'
       id: mise
       shell: bash
       working-directory: ${{ inputs.working-directory }}
@@ -118,6 +161,7 @@ runs:
     # The repository's mise.toml names every tool, frontseat included; a
     # checkout of frontseat builds its own through mise's postinstall hook.
     - name: Install mise
+      if: inputs.workspace == 'false'
       uses: jdx/mise-action@v2
       with:
         version: ${{ steps.mise.outputs.version }}
@@ -138,6 +182,7 @@ runs:
     # job's token: a private repository's releases need it, and a public
     # one's are not rate-limited with it.
     - name: Install the toolchain
+      if: inputs.workspace == 'false'
       shell: bash
       working-directory: ${{ inputs.working-directory }}
       env:
@@ -158,6 +203,7 @@ runs:
     # grid. Manifests are read with yq, run through mise at a pinned
     # version, so the runner needs nothing but mise.
     - name: Read the grid
+      if: inputs.workspace == 'false'
       id: grid
       shell: bash
       working-directory: ${{ inputs.working-directory }}
@@ -180,7 +226,7 @@ runs:
         echo "grid: ${address:-embedded}${manifest:+ (from $manifest)}"
 
     - name: Free disk
-      if: inputs.free-disk == 'true' && runner.os == 'Linux' && steps.grid.outputs.address == ''
+      if: ${{ inputs.workspace == 'false' && inputs.free-disk == 'true' && runner.os == 'Linux' && steps.grid.outputs.address == '' }}
       shell: bash
       run: |
         sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /usr/local/.ghcup \
@@ -196,7 +242,7 @@ runs:
     # needs, so where apt can install it the action does both. Anywhere
     # else the runner's image must carry it.
     - name: Ready the sandbox
-      if: runner.os == 'Linux'
+      if: ${{ inputs.workspace == 'false' && runner.os == 'Linux' }}
       shell: bash
       run: |
         # A sandbox is ready when bubblewrap can make the namespaces frontseat
@@ -221,7 +267,7 @@ runs:
 
     - name: Restore the embedded grid's store
       id: store
-      if: inputs.cache == 'true' && steps.grid.outputs.address == ''
+      if: ${{ inputs.workspace == 'false' && inputs.cache == 'true' && steps.grid.outputs.address == '' }}
       uses: actions/cache/restore@v4
       with:
         path: ~/.frontseat
@@ -231,7 +277,7 @@ runs:
     # The memos are named by the grid they were made against.
     - name: Restore the workspace's memos
       id: memos
-      if: inputs.cache == 'true' && steps.runner.outputs.volumes != 'true'
+      if: ${{ inputs.workspace == 'false' && inputs.cache == 'true' && steps.runner.outputs.volumes != 'true' }}
       uses: actions/cache/restore@v4
       with:
         path: |
@@ -247,7 +293,7 @@ runs:
     # from pin to pin would only grow.
     - name: Restore frontseat's plugins
       id: plugins
-      if: inputs.cache == 'true' && steps.runner.outputs.volumes != 'true'
+      if: ${{ inputs.workspace == 'false' && inputs.cache == 'true' && steps.runner.outputs.volumes != 'true' }}
       uses: actions/cache/restore@v4
       with:
         path: |
@@ -258,6 +304,7 @@ runs:
     # frontseat fetches the plugins frontseat.lock pins from their
     # releases, which for a private repository needs the token.
     - name: Verify
+      if: inputs.workspace == 'false'
       shell: bash
       working-directory: ${{ inputs.working-directory }}
       env:
@@ -271,7 +318,7 @@ runs:
     # already holds, so it lasts only as long as the job. The workflow grants
     # the token packages: write.
     - name: Log in to GitHub's registry
-      if: inputs.release == 'true'
+      if: ${{ inputs.workspace == 'false' && inputs.release == 'true' }}
       shell: bash
       env:
         ACTOR: ${{ github.actor }}
@@ -290,7 +337,7 @@ runs:
         echo "logged in to ghcr.io as $ACTOR"
 
     - name: Publish
-      if: inputs.release == 'true'
+      if: ${{ inputs.workspace == 'false' && inputs.release == 'true' }}
       shell: bash
       working-directory: ${{ inputs.working-directory }}
       env:
@@ -303,7 +350,7 @@ runs:
     # runner, which then never reports the job finished. Stopping it here
     # also lets the store and the memos settle before they are saved.
     - name: Stop the daemon
-      if: always()
+      if: ${{ inputs.workspace == 'false' && steps.record.outcome == 'skipped' && always() }}
       shell: bash
       working-directory: ${{ inputs.working-directory }}
       run: mise exec -- frontseat daemon stop || echo "::warning::frontseat could not stop its daemon; the runner will"
@@ -312,14 +359,14 @@ runs:
     # memos hold is checked when it is read, so a failed run's is as good to
     # start from. A key the restore already found is left as it is.
     - name: Save the embedded grid's store
-      if: ${{ !cancelled() && steps.store.outcome == 'success' && steps.store.outputs.cache-hit != 'true' }}
+      if: ${{ inputs.workspace == 'false' && !cancelled() && steps.store.outcome == 'success' && steps.store.outputs.cache-hit != 'true' }}
       uses: actions/cache/save@v4
       with:
         path: ~/.frontseat
         key: ${{ steps.store.outputs.cache-primary-key }}
 
     - name: Save the workspace's memos
-      if: ${{ !cancelled() && steps.memos.outcome == 'success' && steps.memos.outputs.cache-hit != 'true' }}
+      if: ${{ inputs.workspace == 'false' && !cancelled() && steps.memos.outcome == 'success' && steps.memos.outputs.cache-hit != 'true' }}
       uses: actions/cache/save@v4
       with:
         path: |
@@ -328,7 +375,7 @@ runs:
         key: ${{ steps.memos.outputs.cache-primary-key }}
 
     - name: Save frontseat's plugins
-      if: ${{ !cancelled() && steps.plugins.outcome == 'success' && steps.plugins.outputs.cache-hit != 'true' }}
+      if: ${{ inputs.workspace == 'false' && !cancelled() && steps.plugins.outcome == 'success' && steps.plugins.outputs.cache-hit != 'true' }}
       uses: actions/cache/save@v4
       with:
         path: |
